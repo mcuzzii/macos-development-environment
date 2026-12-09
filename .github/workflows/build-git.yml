@@ -1,0 +1,43 @@
+name: Build minimal git
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Git version (e.g. 2.47.1)"
+        required: true
+        default: "2.47.1"
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-14      # Apple Silicon (arm64)
+            arch: arm64
+          - os: macos-13      # Intel (x64)
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Download source
+        run: |
+          curl -LO https://mirrors.edge.kernel.org/pub/software/scm/git/git-${{ inputs.version }}.tar.xz
+          tar -xf git-${{ inputs.version }}.tar.xz
+
+      - name: Build
+        working-directory: git-${{ inputs.version }}
+        run: |
+          make -j4 \
+            prefix=/opt/minigit \
+            NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_EXPAT=1 \
+            NO_PYTHON=1 NO_INSTALL_HARDLINKS=1 \
+            RUNTIME_PREFIX=1 \
+            NO_DARWIN_PORTS=1 \
+            install DESTDIR=$PWD/../out
+
+      - name: Package
+        run: tar -czf minigit-${{ inputs.version }}-macOS-${{ matrix.arch }}.tar.gz -C out/opt minigit
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minigit-macOS-${{ matrix.arch }}
+          path: minigit-*.tar.gz
