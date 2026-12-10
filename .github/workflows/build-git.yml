@@ -25,6 +25,8 @@ jobs:
 
       - name: Build
         working-directory: git-${{ inputs.version }}
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           make -j4 \
             prefix=/opt/minigit \
@@ -32,6 +34,7 @@ jobs:
             NO_PYTHON=1 NO_INSTALL_HARDLINKS=1 \
             RUNTIME_PREFIX=1 \
             NO_DARWIN_PORTS=1 \
+            CURL_CFLAGS= CURL_LIBCURL=-lcurl \
             install DESTDIR=$PWD/../out
 
       - name: Trim install
