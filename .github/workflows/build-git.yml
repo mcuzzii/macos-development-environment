@@ -34,6 +34,23 @@ jobs:
             NO_DARWIN_PORTS=1 \
             install DESTDIR=$PWD/../out
 
+      - name: Trim install
+        run: |
+          cd out/opt/minigit
+          # Remove programs not needed for everyday use
+          rm -f bin/scalar bin/git-shell \
+                libexec/git-core/scalar libexec/git-core/git-shell \
+                libexec/git-core/git-imap-send libexec/git-core/git-daemon \
+                libexec/git-core/git-http-backend
+          # Strip symbols from real executables (skips scripts and symlinks),
+          # then re-sign ad hoc, since stripping invalidates the signature
+          find . -type f -perm +111 | while read -r f; do
+            if file "$f" | grep -q "Mach-O"; then
+              strip -x "$f"
+              codesign -s - --force "$f"
+            fi
+          done
+
       - name: Package
         run: tar -czf minigit-${{ inputs.version }}-macOS-${{ matrix.arch }}.tar.gz -C out/opt minigit
 
