@@ -12,9 +12,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-14      # Apple Silicon (arm64)
+          - os: macos-latest        # Apple Silicon (arm64)
             arch: arm64
-          - os: macos-13      # Intel (x64)
+          - os: macos-15-intel      # Intel (x64)
             arch: x64
     runs-on: ${{ matrix.os }}
     steps:
@@ -25,14 +25,28 @@ jobs:
 
       - name: Build
         working-directory: git-${{ inputs.version }}
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           make -j4 \
             prefix=/opt/minigit \
-            NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_EXPAT=1 \
-            NO_PYTHON=1 NO_INSTALL_HARDLINKS=1 \
+            NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_EXPAT=1 NO_PYTHON=1 \
+            SKIP_DASHED_BUILT_INS=1 \
             RUNTIME_PREFIX=1 \
             NO_DARWIN_PORTS=1 \
+            CURL_CFLAGS= CURL_LIBCURL=-lcurl \
+            PROGRAM_OBJS=sh-i18n--envsubst.o \
+            OTHER_PROGRAMS=git \
+            BINDIR_PROGRAMS_NEED_X="git git-receive-pack git-upload-archive git-upload-pack" \
+            CFLAGS="-Os" LDFLAGS="-Wl,-dead_strip -Wl,-x" \
             install DESTDIR=$PWD/../out
+
+      - name: Verify
+        run: |
+          out/opt/minigit/bin/git --version
+          if find out/opt/minigit -type f -exec file {} + | grep Mach-O | cut -d: -f1 | xargs otool -L | grep -E "/usr/local|/opt/homebrew"; then
+            echo "Found non-system library references"; exit 1
+          fi
 
       - name: Package
         run: tar -czf minigit-${{ inputs.version }}-macOS-${{ matrix.arch }}.tar.gz -C out/opt minigit
