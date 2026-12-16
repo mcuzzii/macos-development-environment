@@ -1,0 +1,131 @@
+#!/bin/bash
+set -euo pipefail
+
+PROG=$(basename "$0")
+
+usage() {
+    cat <<USAGE
+Usage: $PROG [options] <file>...
+
+Options:
+-h, --help          Show this help and exit
+-v, --verbose       Print extra detail
+-n, --dry-run       Show what would happen, change nothing
+-o, --output DIR    Copy files into DIR (default: .)
+USAGE
+}
+
+info() {
+    printf "$PROG: \033[1m[\033[32mINFO\033[39m]\033[22m $*\n"
+}
+
+warn() {
+    printf "$PROG: \033[1m[\033[33mWARN\033[39m]\033[22m $*\n"
+}
+
+error() {
+    printf "$PROG: \033[1m[\033[31mERRO\033[39m]\033[22m $*\n"
+    exit 2
+}
+
+sum() {
+    local s=0
+    for n in "$@"; do
+        (( s += n ))
+    done
+    echo "$s"
+}
+
+max() {
+    local m=$1
+    shift
+    for n in "$@"; do
+        (( n > m )) && m=$n
+    done
+    echo "$m"
+}
+
+install() {
+
+    local vm="default"
+    local prefix="$HOME/.local"
+
+    local n_pm=0
+    local n_fr=0
+    local n_vm=0
+    local n_pf=0
+    local n_vb=0
+    local n_args=0
+    local n_x = 0
+}
+
+uninstall() {
+    local vm="default"
+}
+
+# Defaults
+VERSION=0.1.0
+ARGS=()
+
+N_H=0
+N_V=0
+N_I=0
+N_U=0
+N_X=0
+COMMAND="-h"
+
+# Parse options
+while (( $# > 0 )); do
+    N_TOP_CMD=$(sum N_H N_V N_I N_U N_X)
+    case "$1" in
+        -h|--help)
+            (( N_TOP_CMD == 0 )) && COMMAND="$1"
+            (( N_I + N_U == 0 )) && (( N_H += 1 ))
+            shift ;;
+        -V|--version)
+            (( N_TOP_CMD == 0 )) && COMMAND="$1"
+            (( N_V += 1 ))
+            shift ;;
+        install)
+            (( N_TOP_CMD == 0 )) && { COMMAND="$1"; ARGS+=("$@"); }
+            (( N_I += 1 ))
+            shift ;;
+        uninstall)
+            (( N_TOP_CMD == 0 )) && { COMMAND="$1"; ARGS+=("$@"); }
+            (( N_U += 1 ))
+            shift ;;
+        *)
+            (( N_TOP_CMD == 0 )) && COMMAND="$1"
+            (( N_I + N_U == 0 )) && (( N_X += 1 ))
+            shift ;;
+    esac
+done
+
+MAX_CMD_REPS=$(max N_H N_V N_I N_U)
+N_TOP_CMD_VALID=$(sum N_H N_V N_I N_U)
+
+if (( MAX_CMD_REPS > 1 )); then
+    warn "Detected repeated top-level commands. Commands are executed only once."
+fi
+if (( N_TOP_CMD_VALID > MAX_CMD_REPS )); then
+    warn "Detected multiple differing valid top-level commands. Only the first command will run."
+fi
+if (( N_TOP_CMD_VALID > 0 && N_X > 0 )); then
+    warn "Detected invalid command. Only the first (valid) command will run."
+fi
+
+case "$COMMAND" in
+    -h|--help)
+        info "Received command: $COMMAND. Printing usage options..."
+        usage; exit 0 ;;
+    -V|--version)
+        info "Received command: $COMMAND."
+        echo "$PROG version $VERSION"; exit 0 ;;
+    install)
+        info "Received command: $COMMAND."
+        install "${ARGS[@]}" ;;
+    uninstall)
+        info "Received command: $COMMAND."
+        uninstall "${ARGS[@]}" ;;
+    *) error "Unknown command: $COMMAND. Run $PROG --help for info on accepted commands." ;;
+esac
