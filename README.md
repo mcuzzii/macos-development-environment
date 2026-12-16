@@ -1,38 +1,57 @@
 # Minimalist Docker-Based Development Environment for macOS
 
-This guide covers a way to set up a minimal Docker-based development envrionment on macOS with VS Code and `git`, which avoids virtually all unnecessary package installations on the host macOS, ensuring storage efficiency and host-side cleanliness throughout the developer life cycle.
+This guide covers a way to set up a minimal development environment on macOS with VS Code, git, Docker, and Kubernetes, which avoids virtually all unnecessary package installations on the host macOS, ensuring storage efficiency and host-side cleanliness throughout your developer workflow.
 
-This is motivated by inconveniences encountered when working with Apple-supported developer toolchains in macOS: individual tools cannot be installed independently, and are often bundled together in large installations even when the developer intends only to use a single tool. This development environment hands all control to the developer, and provides a conceptually sound and practically manageable interface to cleanly work with containers instead of host-side dependencies for all projects, whereas the host-side container management stack is deliberately made to be minimal and static. That said, the setup below is meant to be accomplished **only once**, preferably on a newly-reset or freshly installed macOS.
+This is motivated by inconveniences encountered when working with some standard toolchains. For instance, the standard way of installing git on macOS requires installing Xcode Command Line Tools, which consumes at least 2GB of disk space. This is wasteful if you plan only to use git (as is the case for our goal to use Docker for project-specific software), for which a minimal ~4.8MB stand-alone installation covered in this guide already suffices for everyday use. Moreover, Linux VMs conventionally used by tools like Colima to run the Docker Engine rely on Ubuntu or other conventional Linux OSs, when more minimal options exist that can bring more disk space savings.
 
 The architecture is composed of three layers: the host OS, a Linux virtual machine (VM), and the developer projects.
 ```
-macOS (host OS)
-└───Alpine Linux VM (container and repository management)
-    ├───Project 1 (repo + containers)
+macOS (editor + container and repository management CLIs)
+└───Alpine Linux VM (Docker Engine)
+    ├───Project 1 (repository + containers)
     ├───Project 2
     └───...
 ```
-On the host macOS, only Lima (`limactl`, a Linux VM provisioner) is installed. Container and repository management tools such as `docker` and `git` are installed inside the Linux VM, while the individual projects' dependencies are to be kept exclusively within `docker` containers.
+Host-side macOS installations include only Lima (a Linux VM provisioner for macOS used for Docker Engine), VS Code (and VS Code extensions), git, Docker CLI (optionally with Docker Compose and/or Docker Buildx), and Kubernetes (optionally with Helm) if necessary. That said, only the code editor and container and repository management tools live on the host macOS, while the individual projects' dependencies are to be kept exclusively within Docker containers. An Alpine Linux VM is chosen as opposed to Ubuntu or other conventional operating systems for its minimalist design. Note however that the Alpine VM provisioned by Lima is not bare-bones Alpine Linux; it contains dependencies required by Lima, which is roughly a ~120 MB cost for the ease of use that Lima provides.
 
-The intermediary Alpine Linux VM is necessary to run a minimal installation of `docker` that uses only its command line interface (since macOS requires the full Docker Desktop application), a minimal installation of `git` (since macOS offers no workaround for `git` other than installing all the Command Line Tools), and the choice of Alpine is motivated by its minimalist design.
+Every developer project therein must therefore be adjusted to function exclusively within Docker containers; however, the project repositories themselves live on the macOS file system.
 
-Note however that the Alpine Linux VM provisioned by Lima is not bare-bones Alpine Linux; it contains dependencies required by Lima, which is roughly a ~120 MB cost for the ease of use that Lima provides.
-
-Every developer project therein must therefore be adjusted to function exclusively within `docker` containers; however, the project repositories themselves are allowed to remain on the macOS file system; the Linux VM operates on a file system mount on a `~/Dev` directory, designed to store all local project repositories.
-
-As mentioned earlier, this guide is designed with VS Code as the IDE of choice. However, all the steps in the following guide up until the SSH setup apply in every other use case.
+This guide is best suited for a fresh macOS installation, although following it does not break anything in case you don't want to clean your macOS—just that this supposed minimal setup would sit on top of what already lives on your macOS, so duplicate installations of certain tools are possible.
 
 ## Setup
 
-### Lima Installation
+### Preparing the Installations Directory
 
-On a fresh macOS installation, install Lima manually through the binary.
+This guide installs host-level executables in `~/.local/bin`, instead of macOS's protected `/usr` directory. This is so that installations do not require administrator privileges, and that macOS's protected directories remain untouched by the largely custom methods designed for this guide. The host-level executables will be installed directly through binary releases instead of package managers like Homebrew or MacPorts, to maintain explicit control over what gets installed, since package managers may implicitly install dependencies that you may never need.
+
+Create the installations directory:
 
 ```zsh
-sh -s <<'SCRIPT' && export PATH="/usr/local/bin:$PATH" && hash -r && limactl --version
+(
+TARGET="$HOME/.local/bin"
+CURRENT="$(env -i HOME="$HOME" TERM="$TERM" zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -n 1)"
+case ":$CURRENT:" in
+  *":$TARGET:"*) ;;
+  *) echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc ;;
+esac
+)
+source ~/.zshrc
+```
+
+This also appends `~/.local/bin` to `PATH` for every terminal session, so that all user-installed executables become recognized commands in the terminal. 
+
+### Lima Installation
+
+Next, install Lima manually through the binary.
+
+```zsh
+sh -s <<'SCRIPT' && limactl --version
 set -e
 
-LIMA_VERSION="2.3.0"
+TAG="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/lima-vm/lima/releases/latest | sed 's#.*/##')"
+LIMA_VERSION="${TAG#v}"
+echo "Latest Lima: ${LIMA_VERSION}"
+
 case "$(uname -m)" in
   arm64)  ARCH="arm64" ;;
   x86_64) ARCH="x86_64" ;;
@@ -43,51 +62,105 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 cd "$TMP"
 
-LIMA_URL="https://github.com/lima-vm/lima/releases/download/v${LIMA_VERSION}"
-curl -fLO "$LIMA_URL/lima-${LIMA_VERSION}-Darwin-${ARCH}.tar.gz"
+FILE="lima-${LIMA_VERSION}-Darwin-${ARCH}.tar.gz"
+LIMA_URL="https://github.com/lima-vm/lima/releases/download/${TAG}"
+curl -fLO "$LIMA_URL/$FILE"
 curl -fL "$LIMA_URL/SHA256SUMS" -o lima.sha256
-grep "lima-${LIMA_VERSION}-Darwin-${ARCH}.tar.gz" lima.sha256 | shasum -a 256 -c -
+grep "$FILE" lima.sha256 | shasum -a 256 -c -
 
 mkdir lima
-tar -xzf "lima-${LIMA_VERSION}-Darwin-${ARCH}.tar.gz" -C lima
-sudo mkdir -p /usr/local
-sudo cp -R lima/bin lima/libexec lima/share /usr/local/
+tar -xzf "$FILE" -C lima
+
+MANIFEST_DIR="$HOME/.local/share/lima-install"
+mkdir -p ~/.local/bin
+mkdir -p "$MANIFEST_DIR"
+( cd lima && find bin libexec share -mindepth 1 \( -type f -o -type l -o -type d \) | LC_ALL=C sort ) > "$TMP/manifest.txt"
+
+cp -R lima/bin lima/libexec lima/share "$HOME/.local/"
+cp "$TMP/manifest.txt" "$MANIFEST_DIR/manifest.txt"
+echo "$LIMA_VERSION" > "$MANIFEST_DIR/version.txt"
+echo "Recorded $(wc -l < "$MANIFEST_DIR/manifest.txt") entries in $MANIFEST_DIR/manifest.txt"
 SCRIPT
 ```
 
+This can be run to make a fresh installation or to update `limactl`. When updating, however, you must first uninstall the existing installation with the following command:
+
+```zsh
+(
+VM=default
+M="$HOME/.local/share/lima-install/manifest.txt"
+
+export PATH="$HOME/.local/bin:$PATH"
+export DOCKER_HOST="unix://$HOME/.lima/$VM/sock/docker.sock"
+
+if command -v limactl >/dev/null 2>&1 && [ -f "$M" ]; then
+
+  if [ "$(limactl list --format '{{.Status}}' "$VM" 2>/dev/null)" = "Running" ]; then
+    if command -v docker >/dev/null 2>&1; then
+      docker ps -q --filter label=io.x-k8s.kind.cluster | xargs docker stop -t 180
+      if docker compose version >/dev/null 2>&1; then
+        docker compose ls -q | xargs -I{} docker compose -p {} stop -t 180
+      fi
+      docker ps -q | xargs docker stop -t 180
+    fi
+    limactl stop "$VM" || limactl stop -f "$VM"
+  fi
+
+  limactl prune
+
+  while IFS= read -r f; do
+    p="$HOME/.local/$f"
+    if [ -d "$p" ] && [ ! -L "$p" ]; then :; else rm -f "$p"; fi
+  done < "$M"
+
+  OTHERS="$(mktemp)"
+  find "$HOME/.local/share" -mindepth 2 -maxdepth 2 -name manifest.txt ! -path "$M" \
+    -exec cat {} + > "$OTHERS" 2>/dev/null
+
+  LC_ALL=C sort -r "$M" | while IFS= read -r f; do
+    p="$HOME/.local/$f"
+    [ -d "$p" ] && [ ! -L "$p" ] || continue
+
+    if awk -v d="$f" '$0 == d || index($0, d "/") == 1 { found = 1 } END { exit !found }' "$OTHERS"; then
+      continue
+    fi
+
+    find "$p" -maxdepth 1 -name .DS_Store -type f -delete 2>/dev/null
+    rmdir "$p" 2>/dev/null || true
+  done
+  rm -f "$OTHERS"
+
+  rm -f "$M" "$HOME/.local/share/lima-install/version.txt"
+  find "$HOME/.local/share/lima-install" -maxdepth 1 -name .DS_Store -type f -delete 2>/dev/null
+  rmdir "$HOME/.local/share/lima-install" 2>/dev/null || true
+fi
+)
+```
+
+Once uninstalled, the installation command above can be re-run for a fresh installation of `limactl`. The VM 
+
 ### Create an Alpine Linux VM
 
-Write a Lima image template into `~/Dev/alpine.yaml` that will be used for building the Alpine Linux VM. The VM will mount the `~/Dev` directory, where all project repositories are managed.
+Create an Alpine Linux VM to run the Docker Engine.
 
 ```zsh
 mkdir -p ~/Dev
-cat > ~/Dev/alpine.yaml <<'EOF'
-minimumLimaVersion: 2.0.0
-base:
-- template:_images/alpine-3.24
-containerd:
-  system: false
-  user: false
-mounts:
-- location: "~/Dev"
-  writable: true
-EOF
+limactl create --name=default template:alpine \
+  --set '.portForwards += [{"guestSocket": "/var/run/docker.sock", "hostSocket": "{{.Dir}}/sock/docker.sock"}]' \
+  --set '.mounts = [{"location": "~/Dev", "writable": true}]'
+limactl start
 ```
 
-Now, build and start the VM with:
-
-```zsh
-limactl start --name=alpine ~/Dev/alpine.yaml
-```
-
-Delete the download cache and enter the VM:
+Delete the download cache and enter the VM shell.
 
 ```zsh
 limactl prune
-limactl shell alpine
+lima
 ```
 
 ### Install Docker, Docker Compose, and Git
+
+To install `git`, proceed to Github Actions on this repository, and open `Build minimal git` among the workflow runs. The workflow already contains pre-built `git` artifacts (version `2.47.1`) for Intel (`x64`) and Apple Silicon (`arm64`) macOS installations; however, if 
 
 Within the shell provided by the Alpine Linux VM:
 
@@ -140,7 +213,19 @@ sudo addgroup $USER docker
 exit
 ```
 
-Now from the macOS terminal, restart the VM to apply the changes.
+Now from the macOS terminal, override the `DOCKER_HOST` environment variable so the macOS Docker CLI knows to look for the socket that connects to the Linux VM's Docker Engine.
+
+```zsh
+(
+TARGET="unix://$HOME/.lima/default/sock/docker.sock"
+CURRENT="$(env -i HOME="$HOME" TERM="$TERM" zsh -lic 'print -r -- $DOCKER_HOST' 2>/dev/null | tail -n 1)"
+[ "$CURRENT" = "$TARGET" ] || echo 'export DOCKER_HOST="unix://$HOME/.lima/default/sock/docker.sock"' >> ~/.zshrc
+)
+source ~/.zshrc
+```
+
+
+Restart the VM to apply the changes.
 
 ```zsh
 limactl stop alpine
