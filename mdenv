@@ -16,116 +16,125 @@ USAGE
 }
 
 info() {
-    printf "$PROG: \033[1m[\033[32mINFO\033[39m]\033[22m $*\n"
+    printf "\033[34m$PROG: \033[1m\033[32m[INFO]\033[39m\033[22m $*\n"
 }
 
 warn() {
-    printf "$PROG: \033[1m[\033[33mWARN\033[39m]\033[22m $*\n"
+    printf "\033[34m$PROG: \033[1m\033[33m[WARN]\033[39m\033[22m $*\n"
 }
 
 error() {
-    printf "$PROG: \033[1m[\033[31mERRO\033[39m]\033[22m $*\n"
+    printf "\033[34m$PROG: \033[1m\033[31m[ERRO]\033[39m\033[22m $*\n"
     exit 2
 }
 
 sum() {
     local s=0
-    for n in "$@"; do
-        (( s += n ))
-    done
-    echo "$s"
+    for n in "$@"; do (( s += n )); done
+    echo $s
 }
 
 max() {
-    local m=$1
-    shift
-    for n in "$@"; do
-        (( n > m )) && m=$n
-    done
-    echo "$m"
+    local m=${!1}; shift; local val
+    for n in "$@"; do val=${!n}; if [ $val -gt $m ]; then m=$val; fi; done
+    echo $m
 }
 
-install() {
+add() {
 
     local vm="default"
     local prefix="$HOME/.local"
 
+    local n_h=0
     local n_pm=0
     local n_fr=0
     local n_vm=0
     local n_pf=0
     local n_vb=0
-    local n_args=0
-    local n_x = 0
+    local n_tools=0
+    local n_x=0
+
+    local tools=()
+
+    while (( $# > 0 )); do
+        case "$1" in
+            -h|--help) (( n_h += 1 )); shift ;;
+            --print-manifest) (( n_pm += 1 )); shift ;;
+            --force-readd) (( n_fr += 1 )); shift ;;
+            --prefix) (( n_pf += 1 )); shift ;;
+            --verbose) (( n_vb += 1 )); shift ;;
+            -*) (( n_x += 1 )); shift ;;
+            add|remove|update|create|delete|upgrade|destroy) break ;;
+            *) (( n_tools += 1 )); tools+=($1); shift ;;
+        esac
+    done
 }
 
-uninstall() {
+remove() {
     local vm="default"
 }
 
-# Defaults
 VERSION=0.1.0
-ARGS=()
 
-N_H=0
-N_V=0
-N_I=0
-N_U=0
-N_X=0
+N_H=0; N_V=0; N_ADD=0; N_RMV=0; N_UPD=0; N_CRT=0; N_DEL=0; N_UPG=0; N_DES=0; N_X=0
 COMMAND="-h"
 
-# Parse options
+count_top_ops() {
+    local count_all=0
+    if [ $1 = "-a" ]; then count_all=1; shift; fi
+    if [ $N_TOP_CMD -eq 0 ] || [ $count_all -eq 1 ]; then printf -v $1 $(( $1 + 1 )); fi
+    if [ $N_TOP_OPS -eq 0 ]; then
+        COMMAND="$2"
+        if [ -z "${ARGS[0]+x}" ]; then shift 2; ARGS=("$@"); fi
+    fi
+}
+
 while (( $# > 0 )); do
-    N_TOP_CMD=$(sum N_H N_V N_I N_U N_X)
+    N_TOP_CMD=$(sum N_ADD N_RMV N_UPD N_CRT N_DEL N_UPG N_DES N_X)
+    N_TOP_OPS=$(sum N_TOP_CMD N_H N_V )
     case "$1" in
-        -h|--help)
-            (( N_TOP_CMD == 0 )) && COMMAND="$1"
-            (( N_I + N_U == 0 )) && (( N_H += 1 ))
-            shift ;;
-        -V|--version)
-            (( N_TOP_CMD == 0 )) && COMMAND="$1"
-            (( N_V += 1 ))
-            shift ;;
-        install)
-            (( N_TOP_CMD == 0 )) && { COMMAND="$1"; ARGS+=("$@"); }
-            (( N_I += 1 ))
-            shift ;;
-        uninstall)
-            (( N_TOP_CMD == 0 )) && { COMMAND="$1"; ARGS+=("$@"); }
-            (( N_U += 1 ))
-            shift ;;
-        *)
-            (( N_TOP_CMD == 0 )) && COMMAND="$1"
-            (( N_I + N_U == 0 )) && (( N_X += 1 ))
-            shift ;;
+        -h|--help) count_top_ops N_H "$@"; shift ;;
+        -V|--version) count_top_ops -a N_V "$@"; shift ;;
+        add) count_top_ops -a N_ADD "$@"; shift ;;
+        remove) count_top_ops -a N_RMV "$@"; shift ;;
+        update) count_top_ops -a N_UPD "$@"; shift ;;
+        create) count_top_ops -a N_CRT "$@"; shift ;;
+        delete) count_top_ops -a N_DEL "$@"; shift ;;
+        upgrade) count_top_ops -a N_UPG "$@"; shift ;;
+        destroy) count_top_ops -a N_DES "$@"; shift ;;
+        *) count_top_ops N_X "$@"; shift ;;
     esac
 done
 
-MAX_CMD_REPS=$(max N_H N_V N_I N_U)
-N_TOP_CMD_VALID=$(sum N_H N_V N_I N_U)
+MAX_CMD_REPS=$(max N_H N_V N_ADD N_RMV N_UPD N_CRT N_DEL N_UPG N_DES)
+N_TOP_OPS_VALID=$(sum N_H N_V N_ADD N_RMV N_UPD N_CRT N_DEL N_UPG N_DES)
 
-if (( MAX_CMD_REPS > 1 )); then
+if [ $MAX_CMD_REPS -gt 1 ]; then
     warn "Detected repeated top-level commands. Commands are executed only once."
 fi
-if (( N_TOP_CMD_VALID > MAX_CMD_REPS )); then
+if [ $N_TOP_OPS_VALID -gt $MAX_CMD_REPS ]; then
     warn "Detected multiple differing valid top-level commands. Only the first command will run."
 fi
-if (( N_TOP_CMD_VALID > 0 && N_X > 0 )); then
-    warn "Detected invalid command. Only the first (valid) command will run."
+if [ $N_TOP_OPS_VALID -gt 0 ] && [ $N_X -gt 0 ]; then
+    warn "Detected invalid command(s). Only the first (valid) command will run."
 fi
 
 case "$COMMAND" in
     -h|--help)
-        info "Received command: $COMMAND. Printing usage options..."
+        if (( N_H > 0 )); then
+            info "Received command: $COMMAND. Printing usage options..."
+        else
+            info "No command received, defaulting to --help."
+        fi
         usage; exit 0 ;;
     -V|--version)
         info "Received command: $COMMAND."
         echo "$PROG version $VERSION"; exit 0 ;;
-    install)
+    add)
         info "Received command: $COMMAND."
-        install "${ARGS[@]}" ;;
-    uninstall)
+        add "${ARGS[@]}" ;;
+    remove)
         info "Received command: $COMMAND."
-        uninstall "${ARGS[@]}" ;;
+        remove "${ARGS[@]}" ;;
     *) error "Unknown command: $COMMAND. Run $PROG --help for info on accepted commands." ;;
 esac
