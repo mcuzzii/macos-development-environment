@@ -34,40 +34,138 @@ sum() {
     echo $s
 }
 
-max() {
-    local m=${!1}; shift; local val
-    for n in "$@"; do val=${!n}; if [ $val -gt $m ]; then m=$val; fi; done
+arrmax() {
+    local m="$1"
+    for n in "$@"; do if [ $n -gt $m ]; then m=$n; fi; done
     echo $m
+}
+
+max() {
+    local arr=()
+    for n in "$@"; do arr+=(${!n}); done
+    echo $(arrmax "${arr[@]}")
+}
+
+add_usage() {
+
+    cat <<USAGE
+Installs host-level tools.
+Usage: $PROG add [options] <tools>
+
+Options:
+-h, --help          Show this help and exit.
+--print-manifest    Print all file and directory locations created by the installation.
+--force-reinstall   Override pre-install steps and brute-force a reinstallation of an
+                    existing tool. This may be desirable in case of damaged installations;
+                    however, it may result in orphaned files and/or directories.
+--prefix <dir>      Set the installation destination of the tool's files. Defaults to
+                    ~/.local.
+-v, --verbose       Print extra detail.
+
+Tools:
+git                 Installs git for repository management and version control.
+vfkit               Installs vfkit for setting up Linux VMs on macOS. This is needed for commands
+                    managing the VM for the Docker engine.
+docker              Installs the host-level Docker CLI. This is separate from the Docker engine
+                    provisioned by the create command, and does not install the Compose and
+                    Buildx plugins.
+docker-compose      Installs the Docker Compose plugin.
+docker-buildx       Installs the Docker Buildx plugin. Without this, the Docker CLI defaults to
+                    the legacy BuildKit plugin for building images.
+kubectl             Installs kubectl, a CLI for Kubernetes.
+kind                Installs kind for working with Kubernetes within Docker.
+helm                Installs helm for streamlined Kubernetes configs.
+
+Versions can optionally be specified using == (e.g. git==2.47.1). Otherwise, the latest official
+release is to be installed.
+
+Example: mdenv add -v --print-manifest docker docker-compose git==2.47.1
+USAGE
+}
+
+get_git_latest_ver() {
+
+    local git_versions=$(
+        curl -s https://www.kernel.org/pub/software/scm/git/ |
+            grep -oE "git-[0-9]+(?:\.[0-9]+)*\.tar\.gz" |
+            sort -u |
+            grep -oE "[0-9]+(?:\.[0-9]+)*"
+    )
+
+    local git_vs="$git_versions"
+    local latest=()
+    while [ ! -z "${git_vs//[[:space:]]/}" ]; do
+        local vs=$(echo "$git_vs" | cut -d '.' -f 1 | sort -u)
+        local v=$(arrmax $vs)
+        latest+=("$v")
+        git_vs=$(echo "$git_vs" | grep -oE "^$v(?:\.[0-9]+)+" | cut -d '.' -f 2-)
+    done
+
+    local IFS="."
+    echo "${latest[*]}"
+
 }
 
 add() {
 
-    local vm="default"
     local prefix="$HOME/.local"
-
-    local n_h=0
-    local n_pm=0
-    local n_fr=0
-    local n_vm=0
-    local n_pf=0
-    local n_vb=0
-    local n_tools=0
-    local n_x=0
-
+    local n_h=0; local n_pm=0; local n_fr=0; local n_pf=0
+    local n_vb=0; local n_tools=0; local n_x=0; local hyp=0
+    local hyp_args=0; local is_prefix_arg=0; local prefix_set=0
     local tools=()
 
-    while (( $# > 0 )); do
+    count_add_ops() {
+
+        if [ $hyp -eq 1 ]; then hyp_args=1; fi
+
+        if [ $is_prefix_arg -eq 1 ] && [ $prefix_set -eq 0 ]; then
+            prefix="$1"
+            is_prefix_arg=0
+            prefix_set=1
+        elif [ $is_prefix_arg -eq 0 ]; then
+            if [ $hyp -eq 0 ]; then
+                printf -v $2 $(( $2 + 1 ))
+            else
+                tools+=("$1")
+                n_tools+=1
+            fi
+        fi
+
+    }
+
+    while [ $# -gt 0 ]; do
         case "$1" in
-            -h|--help) (( n_h += 1 )); shift ;;
-            --print-manifest) (( n_pm += 1 )); shift ;;
-            --force-readd) (( n_fr += 1 )); shift ;;
-            --prefix) (( n_pf += 1 )); shift ;;
-            --verbose) (( n_vb += 1 )); shift ;;
-            -*) (( n_x += 1 )); shift ;;
-            add|remove|update|create|delete|upgrade|destroy) break ;;
-            *) (( n_tools += 1 )); tools+=($1); shift ;;
+            -h|--help) count_add_ops "$1" n_h; shift ;;
+            --) hyp=1; shift ;;
+            --print-manifest) count_add_ops "$1" n_pm; shift ;;
+            --force-reinstall) count_add_ops "$1" n_fr; shift ;;
+            --prefix) count_add_ops "$1" n_pf; is_prefix_arg=1; shift ;;
+            -v|--verbose) count_add_ops "$1" n_vb; shift ;;
+            -*) count_add_ops "$1" n_x; shift ;;
+            add|remove|update|create|delete|start|stop|upgrade|destroy) break ;;
+            *) count_add_ops "$1" n_tools; shift ;;
         esac
     done
+
+    local max_cmd_reps=$(max n_h n_pm n_fr n_pf n_vb)
+    local n_ops_valid=$(sum n_h n_pm n_fr n_pf n_vb)
+
+    if [ $max_cmd_reps -gt 1 ]; then
+        warn "Command (add): detected repeated options."
+    fi
+    if [ $n_ops_valid -gt 0 ] && [ $n_x -gt 0 ]; then
+        warn "Command (add): invalid options detected; will be ignored."
+    fi
+    if [ $n_ops_valid -eq 0 ] && [ n_tools -eq 0 ] && [ n_x -eq 0 ]; then
+        warn "Command (add): no options received; defaulting to --help."
+        add_usage; exit 0;
+    fi
+
+    if [ $n_h -gt 0 ]; then
+        info "Command (add): printing command help page."
+        add_usage; exit 0
+    fi
+
 }
 
 remove() {
@@ -76,65 +174,82 @@ remove() {
 
 VERSION=0.1.0
 
-N_H=0; N_V=0; N_ADD=0; N_RMV=0; N_UPD=0; N_CRT=0; N_DEL=0; N_UPG=0; N_DES=0; N_X=0
+N_H=0; N_V=0; N_ADD=0; N_RMV=0; N_UPD=0; N_CRT=0; N_DEL=0
+N_STT=0; N_STP=0; N_UPG=0; N_DES=0; N_X=0; HYP=0
 COMMAND="-h"
 
 count_top_ops() {
-    local count_all=0
-    if [ $1 = "-a" ]; then count_all=1; shift; fi
-    if [ $N_TOP_CMD -eq 0 ] || [ $count_all -eq 1 ]; then printf -v $1 $(( $1 + 1 )); fi
-    if [ $N_TOP_OPS -eq 0 ]; then
-        COMMAND="$2"
-        if [ -z "${ARGS[0]+x}" ]; then shift 2; ARGS=("$@"); fi
+    if [ $HYP -eq 0 ]; then
+        if [ $N_TOP_CMD -eq 0 ] || [ $2 -eq 1 ]; then printf -v $1 $(( $1 + 1 )); fi
+        if [ $N_TOP_OPS -eq 0 ]; then
+            COMMAND="$3"
+            if [ -z "${ARGS[0]+x}" ]; then shift 3; ARGS=("$@"); fi
+        fi
     fi
 }
 
-while (( $# > 0 )); do
-    N_TOP_CMD=$(sum N_ADD N_RMV N_UPD N_CRT N_DEL N_UPG N_DES N_X)
+while [ $# -gt 0 ]; do
+    N_TOP_CMD=$(sum N_ADD N_RMV N_UPD N_CRT N_DEL N_STT N_STP N_UPG N_DES N_X)
     N_TOP_OPS=$(sum N_TOP_CMD N_H N_V )
     case "$1" in
-        -h|--help) count_top_ops N_H "$@"; shift ;;
-        -V|--version) count_top_ops -a N_V "$@"; shift ;;
-        add) count_top_ops -a N_ADD "$@"; shift ;;
-        remove) count_top_ops -a N_RMV "$@"; shift ;;
-        update) count_top_ops -a N_UPD "$@"; shift ;;
-        create) count_top_ops -a N_CRT "$@"; shift ;;
-        delete) count_top_ops -a N_DEL "$@"; shift ;;
-        upgrade) count_top_ops -a N_UPG "$@"; shift ;;
-        destroy) count_top_ops -a N_DES "$@"; shift ;;
-        *) count_top_ops N_X "$@"; shift ;;
+        -h|--help) count_top_ops N_H 0 "$@"; shift ;;
+        -V|--version) count_top_ops N_V 1 "$@"; shift ;;
+        --) HYP=1; shift ;;
+        add) count_top_ops N_ADD 1 "$@"; shift ;;
+        remove) count_top_ops N_RMV 1 "$@"; shift ;;
+        update) count_top_ops N_UPD 1 "$@"; shift ;;
+        create) count_top_ops N_CRT 1 "$@"; shift ;;
+        delete) count_top_ops N_DEL 1 "$@"; shift ;;
+        start) count_top_ops N_STT 1 "$@"; shift ;;
+        stop) count_top_ops N_STP 1 "$@"; shift ;;
+        upgrade) count_top_ops N_UPG 1 "$@"; shift ;;
+        destroy) count_top_ops N_DES 1 "$@"; shift ;;
+        *) count_top_ops N_X 0 "$@"; shift ;;
     esac
 done
 
-MAX_CMD_REPS=$(max N_H N_V N_ADD N_RMV N_UPD N_CRT N_DEL N_UPG N_DES)
-N_TOP_OPS_VALID=$(sum N_H N_V N_ADD N_RMV N_UPD N_CRT N_DEL N_UPG N_DES)
+MAX_CMD_REPS=$(max N_H N_V N_ADD N_RMV N_UPD N_CRT N_DEL N_STT N_STP N_UPG N_DES)
+N_TOP_OPS_VALID=$(sum N_H N_V N_ADD N_RMV N_UPD N_CRT N_DEL N_STT N_STP N_UPG N_DES)
 
+WARN_MULT_SUBCMD=0
 if [ $MAX_CMD_REPS -gt 1 ]; then
-    warn "Detected repeated top-level commands. Commands are executed only once."
+    warn "Detected repeated top-level subcommands."
+    WARN_MULT_SUBCMD=1
 fi
 if [ $N_TOP_OPS_VALID -gt $MAX_CMD_REPS ]; then
-    warn "Detected multiple differing valid top-level commands. Only the first command will run."
+    warn "Detected multiple differing valid top-level subcommands."
+    WARN_MULT_SUBCMD=1
 fi
 if [ $N_TOP_OPS_VALID -gt 0 ] && [ $N_X -gt 0 ]; then
-    warn "Detected invalid command(s). Only the first (valid) command will run."
+    warn "Detected invalid subsequent subcommand(s)."
+    WARN_MULT_SUBCMD=1
+fi
+if [ $WARN_MULT_SUBCMD -eq 1 ]; then
+    warn "Anything beyond the first subcommand and its options is ignored."
 fi
 
 case "$COMMAND" in
     -h|--help)
-        if (( N_H > 0 )); then
-            info "Received command: $COMMAND. Printing usage options..."
+        if [ $N_H -gt 0 ]; then
+            info "Received subcommand: $COMMAND. Printing usage options..."
         else
-            info "No command received, defaulting to --help."
+            info "No subcommand received, defaulting to --help."
+        fi
+        if [ $HYP -eq 1 ]; then
+            warn "The option terminator -- is redundant and will be ignored along with subsequent tokens."
         fi
         usage; exit 0 ;;
     -V|--version)
-        info "Received command: $COMMAND."
+        info "Received subcommand: $COMMAND."
+        if [ $HYP -eq 1 ]; then
+            warn "The option terminator -- is redundant and will be ignored along with subsequent tokens."
+        fi
         echo "$PROG version $VERSION"; exit 0 ;;
     add)
-        info "Received command: $COMMAND."
+        info "Received subcommand: $COMMAND."
         add "${ARGS[@]}" ;;
     remove)
-        info "Received command: $COMMAND."
+        info "Received subcommand: $COMMAND."
         remove "${ARGS[@]}" ;;
-    *) error "Unknown command: $COMMAND. Run $PROG --help for info on accepted commands." ;;
+    *) error "Unknown subcommand: $COMMAND. Run $PROG --help for info on accepted subcommands." ;;
 esac
