@@ -109,9 +109,9 @@ get_git_latest_ver() {
 add() {
 
     local prefix="$HOME/.local"
-    local n_h=0; local n_pm=0; local n_fr=0; local n_pf=0
-    local n_vb=0; local n_tools=0; local n_x=0; local hyp=0
-    local hyp_args=0; local is_prefix_arg=0; local prefix_set=0
+    local n_h=0 n_pm=0 n_fr=0 n_pf=0
+    local n_vb=0 n_tools=0 n_x=0 hyp=0
+    local hyp_args=0 is_prefix_arg=0 prefix_set=0
     local tools=()
 
     count_add_ops() {
@@ -174,8 +174,8 @@ remove() {
 
 VERSION=0.1.0
 
-N_H=0; N_V=0; N_ADD=0; N_RMV=0; N_UPD=0; N_CRT=0; N_DEL=0
-N_STT=0; N_STP=0; N_UPG=0; N_DES=0; N_X=0; HYP=0
+N_H=0 N_V=0 N_ADD=0 N_RMV=0 N_UPD=0 N_CRT=0 N_DEL=0
+N_STT=0 N_STP=0 N_UPG=0 N_DES=0 N_X=0 HYP=0
 COMMAND="-h"
 
 count_top_ops() {
