@@ -1,0 +1,8 @@
+#name           repo                    action
+docker-cli      docker/cli              extract-docker-download
+docker-compose  docker/compose          extract-github-release
+docker-buildx   docker/buildx           extract-github-release
+git             git/git                 build-minimal-git
+kubectl         kubernetes/kubectl      extract-k8s-download
+kind            kubernetes-sigs/kind    extract-github-release
+helm            helm/helm               extract-github-release
