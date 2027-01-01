@@ -29,7 +29,7 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           make -j4 \
-            prefix=/opt/minigit \
+            prefix=/opt/git \
             NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_EXPAT=1 NO_PYTHON=1 \
             SKIP_DASHED_BUILT_INS=1 \
             RUNTIME_PREFIX=1 \
@@ -43,15 +43,15 @@ jobs:
 
       - name: Verify
         run: |
-          out/opt/minigit/bin/git --version
-          if find out/opt/minigit -type f -exec file {} + | grep Mach-O | cut -d: -f1 | xargs otool -L | grep -E "/usr/local|/opt/homebrew"; then
+          out/opt/git/bin/git --version
+          if find out/opt/git -type f -exec file {} + | grep Mach-O | cut -d: -f1 | xargs otool -L | grep -E "/usr/local|/opt/homebrew"; then
             echo "Found non-system library references"; exit 1
           fi
 
       - name: Package
-        run: tar -czf minigit-${{ inputs.version }}-macOS-${{ matrix.arch }}.tar.gz -C out/opt minigit
+        run: tar -czf git-${{ inputs.version }}-macOS-${{ matrix.arch }}.tar.gz -C out/opt git
 
       - uses: actions/upload-artifact@v4
         with:
-          name: minigit-macOS-${{ matrix.arch }}
-          path: minigit-*.tar.gz
+          name: git-macOS-${{ matrix.arch }}
+          path: git-*.tar.gz
